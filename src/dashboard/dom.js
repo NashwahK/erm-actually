@@ -1,13 +1,17 @@
 // Tiny DOM builder so the dashboard never needs innerHTML (which ESLint forbids in src/).
+function setProp(el, key, value) {
+  if (value === null || value === undefined || value === false) return;
+  if (key === 'class') el.className = value;
+  else if (key === 'text') el.textContent = value;
+  else el.setAttribute(key, value === true ? '' : value);
+}
+
+const isChild = (c) => c !== null && c !== undefined && c !== false;
+
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === 'class') el.className = value;
-    else if (key === 'text') el.textContent = value;
-    else el.setAttribute(key, value === true ? '' : value);
-  }
-  el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
+  Object.entries(props).forEach(([key, value]) => setProp(el, key, value));
+  el.append(...children.flat().filter(isChild));
   return el;
 }
 

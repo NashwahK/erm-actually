@@ -32,26 +32,26 @@ export function hostnameOf(url) {
   }
 }
 
+// Checked in order: "Mostly false" must match before the plain "false" rule.
+const RATING_RULES = [
+  [/mostly false|largely false|mostly inaccurate/, 'Mostly false'],
+  [/mostly true|largely true|mostly accurate/, 'Mostly true'],
+  [
+    /mislead|mixed|mixture|half|partly|partially|missing context|out of context|exaggerat|unproven|lacks context/,
+    'Misleading',
+  ],
+  [
+    /pants on fire|false|incorrect|fake|wrong|inaccurate|baseless|not true|unsupported|fabricat|hoax|debunk/,
+    'False',
+  ],
+  [/true|correct|accurate/, 'True'],
+];
+
 /** Groups a fact-checker's free-text rating ("Pants on Fire!", "Mostly False") into a few buckets. */
 export function ratingBucket(rating) {
   const r = (rating ?? '').toLowerCase().trim();
   if (!r) return 'Unrated';
-  if (/mostly false|largely false|mostly inaccurate/.test(r)) return 'Mostly false';
-  if (/mostly true|largely true|mostly accurate/.test(r)) return 'Mostly true';
-  if (
-    /mislead|mixed|mixture|half|partly|partially|missing context|out of context|exaggerat|unproven|lacks context/.test(
-      r,
-    )
-  )
-    return 'Misleading';
-  if (
-    /pants on fire|false|incorrect|fake|wrong|inaccurate|baseless|not true|unsupported|fabricat|hoax|debunk/.test(
-      r,
-    )
-  )
-    return 'False';
-  if (/true|correct|accurate/.test(r)) return 'True';
-  return 'Other';
+  return RATING_RULES.find(([pattern]) => pattern.test(r))?.[1] ?? 'Other';
 }
 
 const add = (bucket = { checked: 0, flagged: 0 }, checked, flagged) => ({
@@ -72,6 +72,24 @@ function trimDays(byDay) {
     : Object.fromEntries(keys.slice(-MAX_DAYS).map((k) => [k, byDay[k]]));
 }
 
+/** The stored shape of each flagged claim, tagged with the page it was found on. */
+function toClaimRecords(flaggedClaims, page) {
+  return flaggedClaims.map((c) => ({
+    sentence: clip(c.sentence),
+    publisher: c.publisher ?? null,
+    rating: c.rating ?? null,
+    bucket: ratingBucket(c.rating),
+    reviewUrl: c.reviewUrl ?? null,
+    pageUrl: page.url,
+    pageTitle: page.title,
+    date: page.date,
+  }));
+}
+
+/** Every publisher that reviewed each claim, counted once per claim. */
+const publishersOf = (flaggedClaims) =>
+  flaggedClaims.flatMap((c) => [...new Set(c.publishers ?? [c.publisher].filter(Boolean))]);
+
 /**
  * Returns new stats with one page scan added. Never mutates its input.
  * `flaggedClaims` items: { sentence, publishers: string[], publisher, rating, reviewUrl }.
@@ -86,16 +104,7 @@ export function recordScan(
   const iso = date.toISOString();
   const today = s.byDay[day] ?? { checked: 0, flagged: 0, pages: 0 };
 
-  const claims = flaggedClaims.map((c) => ({
-    sentence: clip(c.sentence),
-    publisher: c.publisher ?? null,
-    rating: c.rating ?? null,
-    bucket: ratingBucket(c.rating),
-    reviewUrl: c.reviewUrl ?? null,
-    pageUrl: url,
-    pageTitle: clip(title || site),
-    date: iso,
-  }));
+  const claims = toClaimRecords(flaggedClaims, { url, title: clip(title || site), date: iso });
 
   return {
     ...s,
@@ -109,10 +118,7 @@ export function recordScan(
       [day]: { ...add(today, checked, flagged), pages: today.pages + 1 },
     }),
     scanDays: [...new Set([...s.scanDays, day])].sort().slice(-MAX_DAYS),
-    byPublisher: countEach(
-      s.byPublisher,
-      flaggedClaims.flatMap((c) => [...new Set(c.publishers ?? [c.publisher].filter(Boolean))]),
-    ),
+    byPublisher: countEach(s.byPublisher, publishersOf(flaggedClaims)),
     byRating: countEach(
       s.byRating,
       claims.map((c) => c.bucket),
